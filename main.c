@@ -154,7 +154,7 @@ static void draw_snapshot(void) {
     unsigned int (*back)[512]=(unsigned int (*)[512])(front?0x44000000:0x44088000);
     unsigned long long now=sceKernelGetSystemTimeWide()/1000;
     if (previous_tick && now-previous_tick<500) pose_ms+=now-previous_tick;
-    int intent=file_view ? (active?1:0) : hub_cue;
+    int intent=file_view ? (active?1:9) : hub_cue;
     set_cue(event_cue(intent,pose_ms-last_input),pose_ms);
     if (previous_tick) turntable(now-previous_tick);
     previous_tick=now;
@@ -427,7 +427,7 @@ static int exchange(int fd, const char *action) {
     char request[768], encoded[81];
     query_hex(query,encoded);
     int size = snprintf(request, sizeof(request),
-        "%s /%s HTTP/1.0\r\nHost: %s:8789\r\nX-PSP: %s\r\nX-Action: %s\r\nX-State: %s\r\nX-Output: %s\r\nX-UI: 8\r\nX-Source: %d\r\nX-Arm: %d\r\nX-List: %s\r\nX-Page: %d\r\nX-Pack: %d\r\nX-Index: %d\r\nX-Portrait: %d\r\nX-Query-Hex: %s\r\nX-Elapsed: %d\r\nX-Frame: %s\r\nX-Events: 1\r\nX-Voice: %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        "%s /%s HTTP/1.0\r\nHost: %s:8789\r\nX-PSP: %s\r\nX-Action: %s\r\nX-State: %s\r\nX-Output: %s\r\nX-UI: 8\r\nX-Source: %d\r\nX-Arm: %d\r\nX-List: %s\r\nX-Page: %d\r\nX-Pack: %d\r\nX-Index: %d\r\nX-Portrait: %d\r\nX-Query-Hex: %s\r\nX-Elapsed: %d\r\nX-Frame: %s\r\nX-Events: 1\r\nX-Poses: 1\r\nX-Voice: %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         action ? "POST" : "GET", focus.mini ? "mini" : "full", host, key, action ? action : "", revision, sound_status(),source,arm_ready,list_id,page,pack,item,ready?SHOTS:0,encoded,current<0 && played_blocks>=44?elapsed_ms:-1,frame_id,voice_id);
     if (size<0 || size>=(int)sizeof(request)) return -2;
     if (send(fd, request, size, 0) != size) return -2;
@@ -480,7 +480,7 @@ static int exchange(int fd, const char *action) {
     field=strstr(response,"\r\nX-Cue: ");
     hub_cue=music?1:0;
     if (field) sscanf(field,"\r\nX-Cue: %d",&hub_cue);
-    if (hub_cue<0 || hub_cue>7) hub_cue=0;
+    if (hub_cue<0 || hub_cue>12 || hub_cue==8) hub_cue=0;
     if (page==LIBRARY && source==STICK) stick_view();
     else paint_focus();
     if (current<0) sound_update(strstr(response, "\r\nX-Music: 1\r\n") ? revision : "");
@@ -610,10 +610,15 @@ int main(void) {
     sceCtrlPeekBufferPositive(&pad,1);
     if (pad.Buttons&PSP_CTRL_SELECT) paired=0;
     if (!paired) strcpy(host,"Hub  /  1.0");
-    sceUtilityLoadNetModule(PSP_NET_MODULE_COMMON);
-    sceUtilityLoadNetModule(PSP_NET_MODULE_INET);
+    int common = sceUtilityLoadNetModule(PSP_NET_MODULE_COMMON);
+    int inet = sceUtilityLoadNetModule(PSP_NET_MODULE_INET);
+    // A module may already be resident. Keep working firmware configurations usable.
     int result = pspSdkInetInit();
-    if (result) return fail("Network init", result);
+    if (result) {
+        if (common < 0) return fail("Network COMMON", common);
+        if (inet < 0) return fail("Network INET", inet);
+        return fail("Network init", result);
+    }
 
     int id = profile();
     if (id < 0) { local_music(); return 0; }

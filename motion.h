@@ -2,12 +2,17 @@
 #define MW_MOTION_H
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 #define SHOTS 185
 #define SIDE 172
-static unsigned short portrait[SHOTS][SIDE][SIDE];
+// Multiple timeline entries use identical pixels. Keep one spare slot for comparison.
+#define POSE_LIMIT 64
+typedef unsigned short PortraitFrame[SIDE][SIDE];
+static PortraitFrame images[POSE_LIMIT+1];
+static unsigned short (*portrait[SHOTS])[SIDE];
 static int ready, active;
-static unsigned short cues[21][SIDE][SIDE];
+static unsigned short cues[29][SIDE][SIDE];
 static int cue_ready,cue,release_shot=-1;
 static unsigned long long since;
 static unsigned short feather[SIDE][SIDE];
@@ -71,13 +76,25 @@ static void load_motion(void) {
     }
     FILE *file=fopen("portrait.bin","rb");
     if (!file) return;
-    ready=fread(portrait,1,sizeof(portrait),file)==sizeof(portrait);
+    ready=0;
+    int count=0, i;
+    for (i=0;i<SHOTS;i++) {
+        if (fread(images[count],sizeof(PortraitFrame),1,file)!=1) break;
+        int slot=0;
+        while (slot<count && memcmp(images[slot],images[count],sizeof(PortraitFrame))) slot++;
+        if (slot==count) {
+            if (count==POSE_LIMIT) break;
+            count++;
+        }
+        portrait[i]=images[slot];
+    }
+    ready=i==SHOTS;
     fclose(file);
 }
 
 // One event owns the portrait. No independent overlay for the hands.
 static int event_cue(int intent,unsigned long long idle) {
-    return !intent && idle>=120000 ? 8 : intent;
+    return (intent==0 || intent==9) && idle>=120000 ? 8 : intent;
 }
 static int pose(unsigned long long ms) {
     unsigned t=ms>=since ? (unsigned)(ms-since) : 0;
@@ -91,6 +108,14 @@ static int pose(unsigned long long ms) {
             if (t<duration) return SHOTS+release_shot-(int)(t/170);
             t-=duration;
         }
+        if (cue==0) return SHOTS+21+(t%7900>=5700 && t%7900<5860);
+        if (cue==9) return SHOTS+28;
+        if (cue==10) return SHOTS+23;
+        if (cue==11) return SHOTS+24;
+        if (cue==12) {
+            const int speech[]={0,1,2,1,0,1};
+            return SHOTS+25+speech[t/180%6];
+        }
         if (cue==3) {
             const int tea[]={0,1,2,3,4,5,5,5,5,4,3,2,1,0};
             return SHOTS+5+(t<4620?tea[t/330]:0);
@@ -100,7 +125,17 @@ static int pose(unsigned long long ms) {
             return SHOTS+11+sea[t/260];
         }
     }
-    if (cue==1 && t<8000) return t/50%80;
+    // Stay responsive throughout the same music event. Voice, reading and
+    // quiet moods never enter the ordinary listening schedule.
+    if (cue==1) {
+        unsigned beat=t%20000;
+        int coffee=(t/20000)%3==0;
+        if (beat<8000) return beat/50%80;
+        if (coffee && beat>=8400 && beat<16400)
+            return 80+(beat-8400)*104/8000;
+        if (coffee && beat<16400) return 0;
+        t=beat-(coffee ? 13600 : 8000);
+    }
     // Long quiet intervals retain only an occasional blink.
     unsigned blink=t%(cue==7?14600:7900);
     return blink>=5700 && blink<5850 ? 184 : 0;
