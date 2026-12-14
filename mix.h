@@ -11,19 +11,30 @@ static int expand_sample(unsigned char code) {
     return u&128 ? -magnitude : magnitude;
 }
 
-// One mono sample per two stereo frames. Never change the device volume.
+// At 44.1 kHz, reach -10.5 dB in 100 ms and release over 500 ms.
+enum { DUCK_FRAMES = 22050 };
+static int duck;
+
+static void reset_voice(void) {
+    voice_size=voice_at=duck=0;
+}
+
 static void mix_voice(short *pcm,int frames) {
-    int n=voice_size;
-    if (!n) return;
-    for (int i=0;i<frames && voice_at<2*n;i++,voice_at++) {
-        int at=voice_at/2, ramp=at<n-at?at:n-at;
-        int gain=1000-(ramp<1102 ? 350*ramp/1102 : 350);
-        int v=expand_sample(speech[at]);
+    for (int i=0;i<frames;i++) {
+        int v=0;
+        if (voice_size) {
+            v=expand_sample(speech[voice_at/2]);
+            if (++voice_at>=2*voice_size) voice_size=0;
+            if (duck<DUCK_FRAMES) duck+=5;
+            if (duck>DUCK_FRAMES) duck=DUCK_FRAMES;
+        } else if (duck) {
+            duck--;
+        } else break;
+        int gain=1000-700*duck/DUCK_FRAMES;
         for (int j=2*i;j<2*i+2;j++) {
             int sample=pcm[j]*gain/1000+v;
             pcm[j]=sample>32767?32767:sample< -32768?-32768:sample;
         }
     }
-    if (voice_at>=2*n) voice_size=0;
 }
 #endif

@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "sound.h"
+#include "notes.h"
 #include "mix.h"
 
 #define FRAMES 1024
@@ -26,7 +27,13 @@ volatile int played_blocks;
 volatile int local_pause, local_end, elapsed_ms;
 
 
+volatile unsigned note_pulse;
+static NoteMeter meter;
+
 static int output(void) {
+    int strength=note_accent(&meter,pcm[buffer_id]);
+    // Publish serial and strength together to the display worker.
+    if (strength) note_pulse=((note_pulse+256u)&~255u)|(unsigned)strength;
 #ifndef HOST_TEST
     sceKernelWaitSema(lock,1,NULL);
     mix_voice(pcm[buffer_id],FRAMES);
@@ -64,6 +71,7 @@ static int feed_audio(int fd, mpg123_handle *decoder, const char *stamp, unsigne
 static int decode(int fd, FILE *file, mpg123_handle *decoder, unsigned serial,
                   char *body, int n, int start) {
     char buf[4096];
+    meter=(NoteMeter){0};
     unsigned blocks = 0;
     size_t filled = 0;
     while (serial == generation) {
@@ -186,7 +194,8 @@ void sound_update(const char *stamp) {
     if (!strcmp(stamp, state)) return;
     sceKernelWaitSema(lock, 1, NULL);
     strcpy(state, stamp);
-    played_blocks=streaming=elapsed_ms=voice_size=0;
+    played_blocks=streaming=elapsed_ms=0;
+    reset_voice();
     failed = 0;
     generation++;
     sceKernelSignalSema(lock, 1);
@@ -195,7 +204,8 @@ void sound_update(const char *stamp) {
 int sound_toggle(void) {
     sceKernelWaitSema(lock, 1, NULL);
     enabled = !enabled;
-    streaming=voice_size=0;
+    streaming=0;
+    reset_voice();
     failed = 0;
     generation++;
     sceKernelSignalSema(lock, 1);
@@ -215,7 +225,7 @@ void sound_file(const char *path) {
     sceKernelWaitSema(lock, 1, NULL);
     snprintf(filename, sizeof(filename), "%s", path);
     state[0] = 0;
-    voice_size=0;
+    reset_voice();
     played_blocks=0;
     seek_seconds = local_pause = local_end = elapsed_ms = 0;
     generation++;

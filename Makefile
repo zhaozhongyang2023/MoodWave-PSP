@@ -24,3 +24,4 @@ $(PSP_EBOOT): $(PSP_EBOOT_PIC1)
 sound.o: mix.h
 main.o: pairing.h
 main.o: resume.h
+main.o sound.o: notes.h

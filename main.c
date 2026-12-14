@@ -21,6 +21,7 @@
 #include "shelf.h"
 #include "ime.h"
 #include "motion.h"
+#include "notes.h"
 #include "sound.h"
 #include "resume.h"
 
@@ -149,6 +150,7 @@ static int showing, compact_view, front, music;
 static SceUID view_lock=-1;
 static unsigned long long pose_ms, previous_tick, last_input;
 static int hub_cue;
+static NoteFlow note_flow;
 
 static void draw_snapshot(void) {
     unsigned int (*back)[512]=(unsigned int (*)[512])(front?0x44000000:0x44088000);
@@ -160,6 +162,18 @@ static void draw_snapshot(void) {
     previous_tick=now;
     memcpy(back,snapshot,sizeof(snapshot));
     if (showing) animate(back,snapshot,compact_view,pose_ms);
+    static unsigned last_pulse;
+    static unsigned long long last_frame,block_ms;
+    static int block;
+    if (block!=played_blocks) { block=played_blocks; block_ms=now; }
+    unsigned pulse=note_pulse;
+    int strength=pulse==last_pulse ? 0 : (int)(pulse&255u);
+    last_pulse=pulse;
+    float dt=last_frame && now-last_frame<500 ? (now-last_frame)*.001f : .033f;
+    last_frame=now;
+    int listening=showing && now-block_ms<350 && notes_visible(active,intent);
+    step_notes(&note_flow,dt,listening,strength);
+    if (showing && note_flow.fade>0) paint_notes(back,compact_view,&note_flow);
     sceDisplaySetFrameBuf(back,512,PSP_DISPLAY_PIXEL_FORMAT_8888,PSP_DISPLAY_SETBUF_NEXTVSYNC);
     sceDisplayWaitVblankStart();
     front=!front;
@@ -170,7 +184,7 @@ static int render_worker(SceSize size,void *args) {
     for (;;) {
         sceDisplayWaitVblankStart();
         sceKernelWaitSema(view_lock,1,NULL);
-        unsigned interval=(active || position>0 || speed>0 || hub_cue || cue==8 || release_shot>=0)?30:180;
+        unsigned interval=(note_flow.fade>0 || active || position>0 || speed>0 || hub_cue || cue==8 || release_shot>=0)?30:180;
         if (showing && sceKernelGetSystemTimeWide()/1000-previous_tick>=interval)
             draw_snapshot();
         sceKernelSignalSema(view_lock,1);
